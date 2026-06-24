@@ -16,8 +16,11 @@ from neo4j.exceptions import Neo4jError, ServiceUnavailable
 from app.config import settings
 
 logger = logging.getLogger("amw.neo4j")
+import time
 
 _driver = None
+_probe: dict = {"ts": 0.0, "ok": False}
+_PROBE_TTL = 30.0
 
 
 def get_driver():
@@ -42,13 +45,18 @@ def session():
 
 
 def is_available() -> bool:
-    try:
-        drv = get_driver()
-        drv.verify_connectivity()
-        return True
-    except (ServiceUnavailable, Neo4jError, OSError, Exception) as exc:  # noqa: BLE001
-        logger.warning("Neo4j unavailable: %s", exc)
+    if not settings.neo4j_uri:
         return False
+    now = time.time()
+    if (now - _probe["ts"]) > _PROBE_TTL:
+        try:
+            drv = get_driver()
+            drv.verify_connectivity()
+            _probe.update(ts=now, ok=True)
+        except (ServiceUnavailable, Neo4jError, OSError, Exception) as exc:  # noqa: BLE001
+            logger.warning("Neo4j unavailable: %s", exc)
+            _probe.update(ts=now, ok=False)
+    return _probe["ok"]
 
 
 def sync_graph(nodes: list[dict], edges: list[dict]) -> bool:

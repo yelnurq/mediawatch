@@ -227,17 +227,18 @@ export interface QueueItem {
   indicators: string[];
 }
 
-export interface Pattern {
-  id: string;
-  name: string;
-  category: string;
-  channel: string;
-  severity: string;
-  description: string;
-  phrases: string[];
-  matches: number;
-  coverage_pct: number;
-}
+  export interface Pattern {
+    id: string;
+    name: string;
+    category: string;
+    channel: string;
+    severity: string;
+    description: string;
+    phrases: string[];
+    custom?: boolean;
+    matches: number;
+    coverage_pct: number;
+  }
 
 export interface WatchlistItem {
   id: string;

@@ -44,6 +44,111 @@ function AnalysisProgress() {
 
 const PLATFORMS = ["TikTok", "Instagram", "YouTube", "Telegram", "Facebook", "X"];
 
+type ParsedPostMetadata = {
+  views?: number;
+  likes?: number;
+  shares?: number;
+  country?: string;
+};
+
+const COUNT_VALUE = "([0-9][0-9\\s.,]*(?:\\s*(?:k|m|b|bn|к|тыс\\.?|тысяч[аи]?|млн\\.?|миллион(?:а|ов)?|млрд\\.?))?)";
+const META_LABELS = {
+  views: "(?:views?|просмотр(?:ов|а|ы)?|просм\\.?|показ(?:ов|а|ы)?)",
+  likes: "(?:likes?|лайк(?:ов|а|и)?|понравилось|нравится)",
+  shares: "(?:shares?|reposts?|репост(?:ов|а|ы)?|поделил(?:ись|ось)|пересылк(?:и|а|ок))",
+};
+
+const COUNTRY_ALIASES: Array<[string, string[]]> = [
+  ["Kazakhstan", ["kazakhstan", "қазақстан", "казахстан", "kz"]],
+  ["Russia", ["russia", "россия", "рф"]],
+  ["United States", ["united states", "usa", "u.s.a", "сша"]],
+  ["United Kingdom", ["united kingdom", "uk", "u.k", "британия", "великобритания"]],
+  ["United Arab Emirates", ["united arab emirates", "uae", "оаэ", "дубай", "dubai"]],
+  ["Turkey", ["turkey", "турция"]],
+  ["Ukraine", ["ukraine", "украина"]],
+  ["India", ["india", "индия"]],
+  ["Nigeria", ["nigeria", "нигерия"]],
+  ["Cyprus", ["cyprus", "кипр"]],
+  ["Singapore", ["singapore", "сингапур"]],
+  ["Hong Kong", ["hong kong", "гонконг"]],
+  ["Brazil", ["brazil", "бразилия"]],
+  ["Philippines", ["philippines", "филиппины"]],
+  ["Indonesia", ["indonesia", "индонезия"]],
+];
+
+function parseCompactNumber(raw: string): number | undefined {
+  const normalized = raw.toLowerCase().replace(/\u00a0/g, " ").trim();
+  const multiplier =
+    /(?:млрд|bn|\bb\b)/i.test(normalized) ? 1_000_000_000 :
+      /(?:млн|миллион|million|\bm\b)/i.test(normalized) ? 1_000_000 :
+        /(?:тыс|тысяч|k|к)/i.test(normalized) ? 1_000 : 1;
+  const numberPart = normalized.match(/[0-9][0-9\s.,]*/)?.[0]?.replace(/\s/g, "");
+  if (!numberPart) return undefined;
+
+  const comma = numberPart.lastIndexOf(",");
+  const dot = numberPart.lastIndexOf(".");
+  let numeric = numberPart;
+  if (comma >= 0 && dot >= 0) {
+    const decimal = comma > dot ? "," : ".";
+    const thousands = decimal === "," ? "." : ",";
+    numeric = numberPart.replace(new RegExp(`\\${thousands}`, "g"), "").replace(decimal, ".");
+  } else if (comma >= 0) {
+    const decimals = numberPart.length - comma - 1;
+    numeric = multiplier > 1 || decimals !== 3 ? numberPart.replace(",", ".") : numberPart.replace(/,/g, "");
+  } else if (dot >= 0) {
+    const decimals = numberPart.length - dot - 1;
+    numeric = multiplier > 1 || decimals !== 3 ? numberPart : numberPart.replace(/\./g, "");
+  }
+
+  const parsed = Number(numeric) * multiplier;
+  return Number.isFinite(parsed) ? Math.max(0, Math.round(parsed)) : undefined;
+}
+
+function extractMetric(text: string, label: string): number | undefined {
+  const afterValue = new RegExp(`${COUNT_VALUE}\\s*(?:${label})`, "i");
+  const beforeValue = new RegExp(`${label}\\s*[:=\\-–—]?\\s*${COUNT_VALUE}`, "i");
+  const match = text.match(afterValue) || text.match(beforeValue);
+  return match ? parseCompactNumber(match[1]) : undefined;
+}
+
+function titleCaseCountry(value: string): string {
+  return value
+    .replace(/^#/, "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/\b\p{L}/gu, (m) => m.toUpperCase());
+}
+
+function extractCountry(text: string): string | undefined {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  for (const line of lines) {
+    const match = line.match(/^(?:страна|country|location|локация|гео|geo|region|регион)\s*[:=|\-–—]\s*(.+)$/i);
+    if (match?.[1]) {
+      const value = match[1].split(/[;,|•]/)[0]?.trim();
+      if (value) return titleCaseCountry(value);
+    }
+  }
+
+  const haystack = text.toLowerCase();
+  for (const [country, aliases] of COUNTRY_ALIASES) {
+    if (aliases.some((alias) => new RegExp(`(^|[^\\p{L}\\p{N}])${alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^\\p{L}\\p{N}]|$)`, "iu").test(haystack))) {
+      return country;
+    }
+  }
+  return undefined;
+}
+
+function parsePostMetadata(fields: { title: string; url: string; transcript: string }): ParsedPostMetadata {
+  const text = [fields.title, fields.url, fields.transcript].filter(Boolean).join("\n");
+  if (!text.trim()) return {};
+  return {
+    views: extractMetric(text, META_LABELS.views),
+    likes: extractMetric(text, META_LABELS.likes),
+    shares: extractMetric(text, META_LABELS.shares),
+    country: extractCountry(text),
+  };
+}
+
 export default function ManualPage() {
   const [tab, setTab] = useState<"post" | "account" | "media" | "url" | "batch">("post");
   return (
@@ -174,9 +279,30 @@ function PostForm() {
     platform: "TikTok", account_id: "", username: "", title: "", url: "",
     transcript: "", views: 0, likes: 0, shares: 0, city: "", country: "",
   });
+  const [autoMeta, setAutoMeta] = useState<ParsedPostMetadata>({});
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
+
+  function updateWithParsedMetadata(patch: Partial<typeof f>) {
+    const next = { ...f, ...patch };
+    const parsed = parsePostMetadata(next);
+    const merged = { ...next };
+    if (parsed.views !== undefined && (next.views === 0 || next.views === autoMeta.views)) {
+      merged.views = parsed.views;
+    }
+    if (parsed.likes !== undefined && (next.likes === 0 || next.likes === autoMeta.likes)) {
+      merged.likes = parsed.likes;
+    }
+    if (parsed.shares !== undefined && (next.shares === 0 || next.shares === autoMeta.shares)) {
+      merged.shares = parsed.shares;
+    }
+    if (parsed.country && (!next.country.trim() || next.country === autoMeta.country)) {
+      merged.country = parsed.country;
+    }
+    setAutoMeta(parsed);
+    setF(merged);
+  }
 
   async function submit() {
     setBusy(true); setErr(null); setRes(null);
@@ -224,15 +350,15 @@ function PostForm() {
             </Field>
           )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Заголовок (необязательно)"><Input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></Field>
+            <Field label="Заголовок (необязательно)"><Input value={f.title} onChange={(e) => updateWithParsedMetadata({ title: e.target.value })} /></Field>
             <Field label="Ссылка на пост/видео">
-              <Input value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} placeholder="https://..." />
+              <Input value={f.url} onChange={(e) => updateWithParsedMetadata({ url: e.target.value })} placeholder="https://..." />
             </Field>
           </div>
           <Field label="Текст / субтитры / расшифровка *">
             <textarea
               value={f.transcript}
-              onChange={(e) => setF({ ...f, transcript: e.target.value })}
+              onChange={(e) => updateWithParsedMetadata({ transcript: e.target.value })}
               rows={6}
               placeholder="Пример: Гарантированный доход 20% в день! Пиши в Telegram @profit_vip, переводи на кошелёк 0x... Первым 100 участникам бонус!"
               className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-slate-200 placeholder:text-muted focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"

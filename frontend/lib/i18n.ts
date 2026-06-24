@@ -8,6 +8,7 @@ export const CATEGORY_RU: Record<string, string> = {
   "Illegal Gambling": "Нелегальный гэмблинг",
   "Crypto Scam": "Криптомошенничество",
   "Giveaway Scam": "Мошеннические розыгрыши",
+  "No Fraud": "Без признаков мошенничества",
 };
 
 export const SEVERITY_RU: Record<string, string> = {

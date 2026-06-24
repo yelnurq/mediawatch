@@ -1,15 +1,18 @@
 "use client";
 
+import { useState } from "react";
 import { motion } from "framer-motion";
-import { Fingerprint, Mic, ScanText, Eye, Database, Share2 } from "lucide-react";
-import { useApi } from "@/lib/api";
-import { Card, CardContent } from "@/components/ui/card";
+import { CheckCircle2, Database, Eye, Fingerprint, Loader2, Mic, Plus, ScanText, Share2 } from "lucide-react";
+import { apiPost, useApi } from "@/lib/api";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { CardSkeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/empty";
 import { PageHeader } from "@/components/page-header";
 import type { Pattern } from "@/lib/types";
 import { cat, sev } from "@/lib/i18n";
+import { Button } from "@/components/ui/button";
+import { Input, Select } from "@/components/ui/input";
 
 const CHANNEL_LABEL: Record<string, string> = {
   speech: "Речь",
@@ -27,8 +30,47 @@ const CHANNEL_ICON: Record<string, React.ComponentType<{ className?: string }>> 
   network: Share2,
 };
 
+const CATEGORIES = ["Investment Fraud", "Pyramid Scheme", "Illegal Gambling", "Crypto Scam", "Giveaway Scam"];
+const CHANNELS = ["speech", "ocr", "visual", "metadata", "network"];
+const SEVERITIES = ["critical", "high", "medium", "low"];
+
 export default function PatternsPage() {
-  const { data, loading, error } = useApi<{ items: Pattern[]; total_cases: number }>("/patterns");
+  const { data, loading, error, reload } = useApi<{ items: Pattern[]; total_cases: number }>("/patterns");
+  const [form, setForm] = useState({
+    name: "",
+    category: "Investment Fraud",
+    channel: "speech",
+    severity: "medium",
+    description: "",
+    phrases: "",
+  });
+  const [busy, setBusy] = useState(false);
+  const [created, setCreated] = useState<string | null>(null);
+  const [formErr, setFormErr] = useState<string | null>(null);
+
+  async function submitPattern() {
+    setBusy(true);
+    setCreated(null);
+    setFormErr(null);
+    try {
+      const phrases = form.phrases
+        .split(/[,;\n]/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (!form.name.trim() || phrases.length === 0) {
+        setFormErr("Укажите название и хотя бы одну фразу.");
+        return;
+      }
+      const r = await apiPost<Pattern>("/patterns", { ...form, phrases });
+      setCreated(r.name);
+      setForm({ name: "", category: "Investment Fraud", channel: "speech", severity: "medium", description: "", phrases: "" });
+      reload();
+    } catch (e: any) {
+      setFormErr(e?.message || "Не удалось сохранить паттерн");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div>
@@ -40,6 +82,68 @@ export default function PatternsPage() {
       </PageHeader>
 
       {error && <ErrorState message={error} />}
+
+      <Card className="mb-4">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Plus className="h-4 w-4 text-accent" /> Добавить паттерн вручную
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-4">
+            <div className="lg:col-span-2">
+              <label className="mb-1 block text-[11px] text-muted">Название *</label>
+              <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Например: Фейковая лицензия" />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-muted">Категория</label>
+              <Select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+                {CATEGORIES.map((c) => <option key={c} value={c}>{cat(c)}</option>)}
+              </Select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-muted">Серьезность</label>
+              <Select value={form.severity} onChange={(e) => setForm({ ...form, severity: e.target.value })}>
+                {SEVERITIES.map((s) => <option key={s} value={s}>{sev(s)}</option>)}
+              </Select>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-[11px] text-muted">Канал</label>
+              <Select value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value })}>
+                {CHANNELS.map((c) => <option key={c} value={c}>{CHANNEL_LABEL[c]}</option>)}
+              </Select>
+            </div>
+            <div className="lg:col-span-2">
+              <label className="mb-1 block text-[11px] text-muted">Описание</label>
+              <Input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Коротко, что означает срабатывание" />
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] text-muted">Фразы / ключевые признаки *</label>
+            <textarea
+              value={form.phrases}
+              onChange={(e) => setForm({ ...form, phrases: e.target.value })}
+              rows={3}
+              placeholder="Каждая фраза с новой строки или через запятую: лицензия НБРК, гарантированная выплата, закрытый клуб"
+              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-slate-200 placeholder:text-muted focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button onClick={submitPattern} disabled={busy || !form.name.trim() || !form.phrases.trim()}>
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+              Сохранить паттерн
+            </Button>
+            {created && (
+              <span className="inline-flex items-center gap-1.5 text-xs text-success">
+                <CheckCircle2 className="h-4 w-4" /> Добавлен: {created}
+              </span>
+            )}
+            {formErr && <span className="text-xs text-danger">{formErr}</span>}
+          </div>
+        </CardContent>
+      </Card>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {loading
@@ -75,6 +179,7 @@ export default function PatternsPage() {
                         <Badge variant="default">
                           {CHANNEL_LABEL[p.channel] || p.channel}
                         </Badge>
+                        {p.custom && <Badge variant="medium">Ручной</Badge>}
                       </div>
                       <p className="mt-2 text-xs leading-relaxed text-muted">{p.description}</p>
 

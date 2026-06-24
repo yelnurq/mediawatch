@@ -16,6 +16,28 @@ import logging
 import os
 import threading
 
+# Try to load .env manually into os.environ if not already present,
+# since Pydantic BaseSettings reads it but does not populate os.environ,
+# and capabilities/providers rely on os.getenv().
+try:
+    from pathlib import Path
+    for path in (Path(".env"), Path("backend/.env"), Path("../.env"), Path(__file__).parent.parent / ".env"):
+        if path.is_file():
+            with open(path, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    if "=" in line:
+                        k, v = line.split("=", 1)
+                        k = k.strip()
+                        v = v.strip().strip("'\"")
+                        if k and k not in os.environ:
+                            os.environ[k] = v
+            break
+except Exception:
+    pass
+
 logger = logging.getLogger("amw.capabilities")
 
 _lock = threading.Lock()
