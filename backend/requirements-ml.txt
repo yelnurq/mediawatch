@@ -1,0 +1,20 @@
+# Heavy AI dependencies — installed ONLY in the optional ML image
+# (backend/Dockerfile.ml). The base image stays lean and always builds.
+# These activate the real ASR / OCR / detection / face providers.
+
+# Speech-to-text
+faster-whisper==1.0.3
+
+# OCR
+paddlepaddle==2.6.1
+paddleocr==2.7.3
+
+# Object + face detection
+ultralytics==8.3.40
+insightface==0.7.3
+onnxruntime==1.19.2
+opencv-python-headless==4.10.0.84
+
+# Torch (CPU wheel by default; swap for a CUDA wheel on GPU hosts)
+torch==2.4.1
+torchvision==0.19.1

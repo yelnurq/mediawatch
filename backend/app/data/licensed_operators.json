@@ -1,0 +1,12 @@
+{
+  "note": "Демо-белый список лицензированных операторов. Бренд НЕ из списка при гэмблинг/инвест-контенте => вероятно нелицензионный.",
+  "licensed": [
+    "Fonbet", "Liga Stavok", "Winline", "Betboom", "Olimpbet", "PariMatch (RU lic.)",
+    "bet365", "William Hill", "Entain", "Flutter", "DraftKings", "FanDuel",
+    "Interactive Brokers", "Binance (regulated entities)", "Coinbase", "Kraken"
+  ],
+  "high_risk_brands": [
+    "1xBet", "1win", "Aviator", "Mostbet", "Melbet", "Pin-Up", "Vavada", "R7 Casino",
+    "Gama Casino", "Lucky Jet", "Stake (unlicensed regions)"
+  ]
+}
