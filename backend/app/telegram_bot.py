@@ -380,15 +380,15 @@ TEXTS: dict[str, dict[str, str]] = {
         "kz": ("*AI MEDIA WATCHER — анықтама*\n" + _LINE + "\n"
                "Тексеруге болады:\n— Сілтеме (YouTube, TikTok, Instagram, Telegram)\n"
                "— Сурет / бейне / аудио (≤50 МБ)\n— Мәтін\n— Компания БСН-і (12 сан)\n\n"
-               "Командалар: /start /help /feedback"),
+               "Командалар: /start /help /status /history /feedback"),
         "ru": ("*AI MEDIA WATCHER — справка*\n" + _LINE + "\n"
                "Можно проверить:\n— Ссылку (YouTube, TikTok, Instagram, Telegram)\n"
                "— Фото / видео / аудио (≤50 МБ)\n— Текст\n— БИН компании (12 цифр)\n\n"
-               "Команды: /start /help /feedback"),
+               "Команды: /start /help /status /history /feedback"),
         "en": ("*AI MEDIA WATCHER — help*\n" + _LINE + "\n"
                "You can check:\n— A link (YouTube, TikTok, Instagram, Telegram)\n"
                "— Photo / video / audio (≤50 MB)\n— Text\n— A company BIN (12 digits)\n\n"
-               "Commands: /start /help /feedback"),
+               "Commands: /start /help /status /history /feedback"),
     },
     "btn_url":    {"kz": "Сілтемені тексеру", "ru": "Проверить ссылку", "en": "Check a link"},
     "btn_bin":    {"kz": "БСН тексеру", "ru": "Проверить БИН", "en": "Check a BIN"},
@@ -428,6 +428,12 @@ TEXTS: dict[str, dict[str, str]] = {
                      "en": "*Recent checks:*"},
     "recent_empty": {"kz": "Сізде әзірге тексерулер жоқ.", "ru": "У вас пока нет проверок.",
                      "en": "You have no checks yet."},
+    "status_usage": {"kz": "Іс нөмірін көрсетіңіз: `/status CASE-2026-0001`",
+                     "ru": "Укажите номер дела: `/status CASE-2026-0001`",
+                     "en": "Provide a case ID: `/status CASE-2026-0001`"},
+    "status_notfound": {"kz": "Мұндай іс табылмады.", "ru": "Дело не найдено.",
+                        "en": "Case not found."},
+    "status_title": {"kz": "*Істің мәртебесі*", "ru": "*Статус дела*", "en": "*Case status*"},
     "fb_thanks":  {"kz": "Рахмет, бағаңыз жүйені жетілдіреді.",
                    "ru": "Спасибо, ваша оценка улучшает систему.",
                    "en": "Thank you, your feedback improves the system."},
@@ -509,6 +515,7 @@ TEXTS: dict[str, dict[str, str]] = {
                           "Official check: egov.kz, kgd.gov.kz")},
     "stats_title": {"kz": "*Статистика (бүгін):*", "ru": "*Статистика (сегодня):*",
                     "en": "*Stats (today):*"},
+    "status_field": {"kz": "Күйі", "ru": "Состояние", "en": "State"},
 }
 
 
@@ -529,6 +536,13 @@ CATEGORY_NAMES: dict[str, dict[str, str]] = {
                       "en": "Giveaway scam"},
     "Без признаков мошенничества": {"kz": "Алаяқтық белгілері жоқ",
                                     "ru": "Признаков мошенничества нет", "en": "No fraud found"},
+}
+
+STATUS_NAMES: dict[str, dict[str, str]] = {
+    "open": {"kz": "Ашық", "ru": "Открыто", "en": "Open"},
+    "in_review": {"kz": "Тексеруде", "ru": "На проверке", "en": "In review"},
+    "escalated": {"kz": "Эскалацияланған", "ru": "Эскалировано", "en": "Escalated"},
+    "closed": {"kz": "Жабық", "ru": "Закрыто", "en": "Closed"},
 }
 
 WHY_DANGER: dict[str, dict[str, str]] = {
@@ -887,6 +901,35 @@ def _handle_recent(chat_id, user_id, lang: str) -> None:
     _send(chat_id, "\n".join(lines), reply_markup=_menu_keyboard(lang))
 
 
+def _handle_status(chat_id, user_id, case_id: str, lang: str) -> None:
+    """/status CASE-2026-XXXX — report the current status/risk/category of a case."""
+    case_id = (case_id or "").strip().upper()
+    if not case_id:
+        _send(chat_id, t("status_usage", lang), reply_markup=_menu_keyboard(lang))
+        return
+    from app.database import SessionLocal
+    from app.models import Case
+
+    db = SessionLocal()
+    try:
+        case = db.get(Case, case_id)
+        if case is None:
+            _send(chat_id, t("status_notfound", lang), reply_markup=_menu_keyboard(lang))
+            return
+        risk = float(case.risk_score or 0)
+        level = _risk_level(risk)
+        lines = [
+            t("status_title", lang), _LINE,
+            f"{t('case_label', lang)}: {case.id}",
+            f"{t('lvl_label', lang)}: *{_LEVEL_NAMES[level][lang]}* — {risk:.0f}%",
+            f"{t('cat_label', lang)}: {category_display(case.category or '', lang)}",
+            f"{t('status_field', lang)}: {STATUS_NAMES.get(case.status, {}).get(lang, case.status or '—')}",
+        ]
+    finally:
+        db.close()
+    _send(chat_id, "\n".join(lines), reply_markup=_menu_keyboard(lang))
+
+
 def _handle_stats(chat_id, user_id, lang: str) -> None:
     if not _is_operator(chat_id):
         _send(chat_id, t("unknown", lang), reply_markup=_menu_keyboard(lang))
@@ -949,6 +992,11 @@ def _handle_command(chat_id, user_id, text: str) -> None:
         _send(chat_id, t("lang_pick", lang), reply_markup=_lang_keyboard())
     elif cmd == "stats":
         _handle_stats(chat_id, user_id, lang)
+    elif cmd in ("status", "case"):
+        parts = text.split(maxsplit=1)
+        _handle_status(chat_id, user_id, parts[1] if len(parts) > 1 else "", lang)
+    elif cmd in ("history", "recent"):
+        _handle_recent(chat_id, user_id, lang)
     elif cmd == "feedback":
         parts = text.split()
         if len(parts) >= 3 and parts[2].lower() in ("correct", "wrong"):
