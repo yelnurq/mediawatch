@@ -1,0 +1,198 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: amw-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: aimediawatch
+      POSTGRES_USER: amw
+      POSTGRES_PASSWORD: amw_secret
+    volumes:
+      - amw-pgdata:/var/lib/postgresql/data
+    # NOTE: no host port published -> reachable only inside the compose network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U amw -d aimediawatch"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    container_name: amw-redis
+    restart: unless-stopped
+    # internal only
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  neo4j:
+    image: neo4j:5-community
+    container_name: amw-neo4j
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: neo4j/amw_secret
+      NEO4J_server_memory_pagecache_size: 256M
+      NEO4J_server_memory_heap_max__size: 512M
+    volumes:
+      - amw-neo4jdata:/data
+    # internal only (browser UI 7474 / bolt 7687 not published)
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:7474 >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: amw-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://amw:amw_secret@postgres:5432/aimediawatch
+      REDIS_URL: redis://redis:6379/0
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: amw_secret
+      SEED_ON_STARTUP: "false"
+      # Opt-in auth gate. When true, protected endpoints require a bearer token
+      # (log in as ADMIN_EMAIL/ADMIN_PASSWORD). When false the synthetic admin is used.
+      AUTH_ENABLED: ${AUTH_ENABLED:-false}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # OpenAI (primary LLM). Set OPENAI_API_KEY in your shell/.env to go live;
+      # absent → every AI feature degrades to a deterministic Russian fallback.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      OPENAI_EMBED_MODEL: ${OPENAI_EMBED_MODEL:-text-embedding-3-small}
+      OPENAI_VISION_MODEL: ${OPENAI_VISION_MODEL:-gpt-4o}
+      # Ollama (optional PRIMARY local inference; OpenAI stays as automatic fallback).
+      # Empty OLLAMA_BASE_URL → OpenAI-only. Set it (e.g. an ngrok tunnel to a local RTX
+      # laptop) to route vision/text inference to Ollama first.
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OLLAMA_MODEL_TEXT: ${OLLAMA_MODEL_TEXT:-mistral}
+      OLLAMA_MODEL_VISION: ${OLLAMA_MODEL_VISION:-llava:13b}
+      ENABLE_PLAYWRIGHT: ${ENABLE_PLAYWRIGHT:-1}
+      WHISPER_MODEL: ${WHISPER_MODEL:-base}
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
+      # API-only ASR: route audio to the OpenAI Whisper API; never load a local
+      # multi-GB whisper model (would OOM this 3.8GB no-GPU box). Set 0 only on GPU.
+      ASR_API_ONLY: ${ASR_API_ONLY:-1}
+      VIDEO_DAILY_CAP: ${VIDEO_DAILY_CAP:-50}
+      YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}
+      IG_COOKIES: ${IG_COOKIES:-}
+      TIKTOK_COOKIES: ${TIKTOK_COOKIES:-}
+      PLAYWRIGHT_PROXY: ${PLAYWRIGHT_PROXY:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:-}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
+      TELEGRAM_SESSION: ${TELEGRAM_SESSION:-}
+      TELEGRAM_TARGET_CHANNELS: ${TELEGRAM_TARGET_CHANNELS:-}
+      CITIZEN_BOT_ENABLED: ${CITIZEN_BOT_ENABLED:-false}
+      CITIZEN_DAILY_LIMIT: ${CITIZEN_DAILY_LIMIT:-25}
+      CITIZEN_UNLIMITED_IDS: ${CITIZEN_UNLIMITED_IDS:-}
+      EGOV_API_KEY: ${EGOV_API_KEY:-}
+      JWT_SECRET: ${JWT_SECRET:-dev-insecure-change-me}
+      INSTAGRAM_SESSIONID: ${INSTAGRAM_SESSIONID:-}
+      INSTAGRAM_USERNAME: ${INSTAGRAM_USERNAME:-}
+      TIKTOK_SESSIONID: ${TIKTOK_SESSIONID:-}
+      TIKTOK_MS_TOKEN: ${TIKTOK_MS_TOKEN:-}
+      SCRAPER_PROXY: ${SCRAPER_PROXY:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+    # Exposed ONLY on the internal LAN IP for direct API/debug access.
+    # Port 8000 on the host is taken by another project, so we use 8001.
+    ports:
+      - "10.0.1.34:8001:8000"
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: amw-worker
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://amw:amw_secret@postgres:5432/aimediawatch
+      REDIS_URL: redis://redis:6379/0
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: amw_secret
+      SEED_ON_STARTUP: "false"
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      OPENAI_EMBED_MODEL: ${OPENAI_EMBED_MODEL:-text-embedding-3-small}
+      OPENAI_VISION_MODEL: ${OPENAI_VISION_MODEL:-gpt-4o}
+      # Ollama (optional PRIMARY local inference; OpenAI stays as automatic fallback).
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OLLAMA_MODEL_TEXT: ${OLLAMA_MODEL_TEXT:-mistral}
+      OLLAMA_MODEL_VISION: ${OLLAMA_MODEL_VISION:-llava:13b}
+      ENABLE_PLAYWRIGHT: ${ENABLE_PLAYWRIGHT:-1}
+      WHISPER_MODEL: ${WHISPER_MODEL:-base}
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
+      # API-only ASR: route audio to the OpenAI Whisper API; never load a local
+      # multi-GB whisper model (would OOM this 3.8GB no-GPU box). Set 0 only on GPU.
+      ASR_API_ONLY: ${ASR_API_ONLY:-1}
+      VIDEO_DAILY_CAP: ${VIDEO_DAILY_CAP:-50}
+      YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}
+      IG_COOKIES: ${IG_COOKIES:-}
+      TIKTOK_COOKIES: ${TIKTOK_COOKIES:-}
+      PLAYWRIGHT_PROXY: ${PLAYWRIGHT_PROXY:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:-}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
+      TELEGRAM_SESSION: ${TELEGRAM_SESSION:-}
+      TELEGRAM_TARGET_CHANNELS: ${TELEGRAM_TARGET_CHANNELS:-}
+      CITIZEN_BOT_ENABLED: ${CITIZEN_BOT_ENABLED:-false}
+      CITIZEN_DAILY_LIMIT: ${CITIZEN_DAILY_LIMIT:-25}
+      CITIZEN_UNLIMITED_IDS: ${CITIZEN_UNLIMITED_IDS:-}
+      EGOV_API_KEY: ${EGOV_API_KEY:-}
+      JWT_SECRET: ${JWT_SECRET:-dev-insecure-change-me}
+      INSTAGRAM_SESSIONID: ${INSTAGRAM_SESSIONID:-}
+      INSTAGRAM_USERNAME: ${INSTAGRAM_USERNAME:-}
+      TIKTOK_SESSIONID: ${TIKTOK_SESSIONID:-}
+      TIKTOK_MS_TOKEN: ${TIKTOK_MS_TOKEN:-}
+      SCRAPER_PROXY: ${SCRAPER_PROXY:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+    # `-B` runs an embedded beat scheduler for continuous video collection.
+    command: celery -A app.celery_app.celery worker --beat --loglevel=info --concurrency=2
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: amw-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      # Server-side (Next rewrites / server components) reach the backend by service name.
+      BACKEND_INTERNAL_URL: http://backend:8000
+    # The ONLY port published to the host, and ONLY on the internal LAN IP.
+    # Not reachable from the internet (router forwards just 80/443 to this host).
+    ports:
+      - "10.0.1.34:8080:3000"
+
+volumes:
+  amw-pgdata:
+  amw-neo4jdata:

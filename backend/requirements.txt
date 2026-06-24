@@ -1,0 +1,92 @@
+# ---- Core web / data (MVP) ----
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+sqlalchemy==2.0.36
+psycopg[binary]==3.2.3
+pydantic==2.10.4
+pydantic-settings==2.7.0
+email-validator==2.2.0
+celery==5.4.0
+redis==5.2.1
+neo4j==5.27.0
+reportlab==4.2.5
+faker==33.1.0
+python-multipart==0.0.20
+httpx==0.28.1
+alembic==1.13.3
+
+# ---- Numerics (pinned <2 for spaCy/scientific stack compatibility) ----
+numpy==1.26.4
+scipy==1.13.1
+joblib==1.4.2
+
+# ---- PART 3: Entity extraction (real NER) ----
+spacy==3.7.5
+phonenumbers==8.13.49
+python-stdnum==1.20
+
+# ---- PART 4: Risk ML (hybrid scoring) ----
+scikit-learn==1.5.2
+lightgbm==4.5.0
+
+# ---- PART 5: Graph intelligence ----
+networkx==3.3
+python-louvain==0.16
+
+# ---- LLM: OpenAI (primary) + Anthropic ----
+# openai>=1.55.3 required for httpx 0.28 compatibility (drops the `proxies` kwarg).
+openai==1.57.4
+anthropic==0.39.0
+
+# ---- PART 1: Collectors (light SDKs; heavy scrapers live in the ML image) ----
+google-api-python-client==2.149.0
+youtube-transcript-api==0.6.2
+telethon==1.36.0
+
+# ---- PART 7: Enrichment ----
+dnspython==2.7.0
+python-whois==0.9.5
+
+# ---- PART 8: Geo ----
+geoip2==4.8.0
+
+# ---- PART 2 fallback OCR (Tesseract; PaddleOCR lives in the ML image) ----
+pytesseract==0.3.13
+
+# ---- PART 9: Observability ----
+prometheus-client==0.21.0
+opentelemetry-sdk==1.27.0
+opentelemetry-exporter-otlp==1.27.0
+opentelemetry-instrumentation-fastapi==0.48b0
+opentelemetry-instrumentation-sqlalchemy==0.48b0
+sentry-sdk==2.17.0
+
+# ---- PART 10: Security ----
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+bcrypt==4.0.1
+slowapi==0.1.9
+
+# ---- Domain visual markers: QR decode + perceptual hashing ----
+pillow==10.4.0
+imagehash==4.3.1
+pyzbar==0.1.9
+
+# ---- Playwright scrapers (Instagram / TikTok public pages) ----
+playwright==1.47.0
+
+# ---- Video pipeline: frame sampling (opencv) + audio ASR (faster-whisper) ----
+# No torch — faster-whisper uses ctranslate2; semantic frame detection via OpenAI Vision.
+opencv-python-headless==4.10.0.84
+faster-whisper==1.0.3
+# Скачивание медиа собранных видео (публичные ролики, без ключей).
+# Range (not exact pin): YouTube/TikTok break old yt-dlp constantly — keep current.
+yt-dlp>=2026.0.0
+# NOTE: instagrapi was evaluated for WS3 IG-authed collection but DROPPED — it
+# hard-pins pydantic (forces 2.11+/2.13+, conflicting with this stack pinned at
+# pydantic 2.10.4) and v2.1.3 (the only pydantic-2.10-compatible release) is too
+# old for current Instagram (dead GraphQL query_hash in login). IG uses the
+# Graph-API/Playwright fallback; TikTok uses yt-dlp (single video URL).
+
+# ---- Tests ----
+pytest==8.3.3

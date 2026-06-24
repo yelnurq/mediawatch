@@ -1,0 +1,46 @@
+# Environment and local secrets
+.env
+.env.*
+!.env.example
+
+# Dependency directories
+node_modules/
+frontend/node_modules/
+
+# Build output
+.next/
+frontend/.next/
+dist/
+build/
+coverage/
+
+# Python cache and virtual environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Logs and runtime state
+*.log
+logs/
+tmp/
+
+# Local/editor metadata
+.claude/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local data dumps and backups
+backups/
+*.sql
+*.db
+*.sqlite
+*.sqlite3
+
+# Docker/local overrides
+docker-compose.override.yml

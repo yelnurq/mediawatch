@@ -1,0 +1,12 @@
+{
+  "RU": {"name": "ФНС России / Роскомнадзор", "gambling": "ФНС России (надзор за азартными играми)", "url": "https://rkn.gov.ru"},
+  "KZ": {"name": "Министерство туризма и спорта РК", "gambling": "Комитет по делам игорного бизнеса", "url": "https://www.gov.kz"},
+  "UA": {"name": "КРАІЛ (Комісія з регулювання азартних ігор)", "gambling": "КРАІЛ", "url": "https://gc.gov.ua"},
+  "GB": {"name": "UK Gambling Commission / FCA", "gambling": "UK Gambling Commission", "url": "https://www.gamblingcommission.gov.uk"},
+  "US": {"name": "SEC / FTC", "gambling": "State gaming boards", "url": "https://www.sec.gov"},
+  "DE": {"name": "BaFin / GGL", "gambling": "Gemeinsame Glücksspielbehörde der Länder", "url": "https://www.gluecksspiel-behoerde.de"},
+  "CY": {"name": "CySEC", "gambling": "National Betting Authority", "url": "https://www.cysec.gov.cy"},
+  "AE": {"name": "Securities and Commodities Authority", "gambling": "—", "url": "https://www.sca.gov.ae"},
+  "TR": {"name": "SPK / BTK", "gambling": "—", "url": "https://www.spk.gov.tr"},
+  "DEFAULT": {"name": "Локальный финансовый регулятор", "gambling": "Локальный игорный регулятор", "url": ""}
+}

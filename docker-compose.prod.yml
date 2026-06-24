@@ -1,0 +1,153 @@
+# Production composition.
+#   docker compose -f docker-compose.prod.yml --env-file .env up -d --build
+# Profiles:
+#   --profile ml             also start the heavy AI worker (Whisper/OCR/YOLO)
+#   --profile observability  also start Prometheus + Grafana + OTel collector
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-aimediawatch}
+      POSTGRES_USER: ${POSTGRES_USER:-amw}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-amw_secret}
+    volumes:
+      - amw-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-amw} -d ${POSTGRES_DB:-aimediawatch}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    restart: always
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - amw-redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  neo4j:
+    image: neo4j:5-community
+    restart: always
+    environment:
+      NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-amw_secret}
+      NEO4J_server_memory_pagecache_size: 512M
+      NEO4J_server_memory_heap_max__size: 1G
+      NEO4J_PLUGINS: '["graph-data-science"]'
+    volumes:
+      - amw-neo4jdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:7474 >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # One-shot schema migration. Backend waits for it to complete.
+  migrate:
+    build: { context: ./backend, dockerfile: Dockerfile }
+    env_file: [.env]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-amw}:${POSTGRES_PASSWORD:-amw_secret}@postgres:5432/${POSTGRES_DB:-aimediawatch}
+    depends_on:
+      postgres: { condition: service_healthy }
+    command: alembic upgrade head
+    restart: "no"
+
+  backend:
+    build: { context: ./backend, dockerfile: Dockerfile }
+    restart: always
+    env_file: [.env]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-amw}:${POSTGRES_PASSWORD:-amw_secret}@postgres:5432/${POSTGRES_DB:-aimediawatch}
+      REDIS_URL: redis://redis:6379/0
+      NEO4J_URI: bolt://neo4j:7687
+      RESET_DB_ON_STARTUP: "false"
+      RUN_MIGRATIONS_ON_STARTUP: "false"
+      AUTH_ENABLED: ${AUTH_ENABLED:-true}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    ports:
+      - "${BACKEND_BIND:-0.0.0.0}:8001:8000"
+
+  worker:
+    build: { context: ./backend, dockerfile: Dockerfile }
+    restart: always
+    env_file: [.env]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-amw}:${POSTGRES_PASSWORD:-amw_secret}@postgres:5432/${POSTGRES_DB:-aimediawatch}
+      REDIS_URL: redis://redis:6379/0
+      NEO4J_URI: bolt://neo4j:7687
+      SEED_ON_STARTUP: "false"
+    depends_on:
+      backend: { condition: service_started }
+      redis: { condition: service_healthy }
+    command: celery -A app.celery_app.celery worker --beat --loglevel=info --concurrency=2 -Q celery
+
+  # Optional heavy-AI worker (real Whisper/OCR/YOLO/InsightFace). Profile: ml
+  ml-worker:
+    profiles: ["ml"]
+    build: { context: ./backend, dockerfile: Dockerfile.ml }
+    restart: always
+    env_file: [.env]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-amw}:${POSTGRES_PASSWORD:-amw_secret}@postgres:5432/${POSTGRES_DB:-aimediawatch}
+      REDIS_URL: redis://redis:6379/0
+      NEO4J_URI: bolt://neo4j:7687
+      SEED_ON_STARTUP: "false"
+    volumes:
+      - amw-models:/app/models
+    depends_on:
+      redis: { condition: service_healthy }
+    command: celery -A app.celery_app.celery worker --loglevel=info --concurrency=1 -Q ml
+
+  frontend:
+    build: { context: ./frontend, dockerfile: Dockerfile }
+    restart: always
+    environment:
+      BACKEND_INTERNAL_URL: http://backend:8000
+    depends_on: [backend]
+    ports:
+      - "${FRONTEND_BIND:-0.0.0.0}:8080:3000"
+
+  # ---- Observability stack (profile: observability) ----
+  prometheus:
+    profiles: ["observability"]
+    image: prom/prometheus:v2.54.1
+    restart: always
+    volumes:
+      - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports: ["9090:9090"]
+
+  grafana:
+    profiles: ["observability"]
+    image: grafana/grafana:11.2.0
+    restart: always
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+    volumes:
+      - amw-grafana:/var/lib/grafana
+    ports: ["3001:3000"]
+    depends_on: [prometheus]
+
+  otel-collector:
+    profiles: ["observability"]
+    image: otel/opentelemetry-collector-contrib:0.110.0
+    restart: always
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes:
+      - ./deploy/observability/otel-collector.yaml:/etc/otel/config.yaml:ro
+    ports: ["4317:4317", "4318:4318"]
+
+volumes:
+  amw-pgdata:
+  amw-redisdata:
+  amw-neo4jdata:
+  amw-models:
+  amw-grafana:
