@@ -1,4 +1,58 @@
+# Secrets — never commit
 .env
+
+# Python
 __pycache__/
 *.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg
+dist/
+build/
+*.so
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+.npm/
+
+# Logs
+*.log
+logs/
+
+# Backups (large SQL dumps)
 backups/*.sql
+
+# Scratch / tmp data files (exclude batch data that may contain real tokens)
+tmp/batch_yt.json
+tmp/seed_results.json
+
+# IDE
+.vscode/settings.json
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker volumes (if ever mounted locally)
+.docker/
+
+# ML model artefacts
+*.pt
+*.onnx
+*.joblib
+*.pkl
+/backend/app/models/*.bin
+
