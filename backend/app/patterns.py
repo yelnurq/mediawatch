@@ -8,6 +8,13 @@ that fired — supporting the "explainable risk" requirement.
 """
 from __future__ import annotations
 
+import json
+import re
+from pathlib import Path
+
+DATA_DIR = Path(__file__).resolve().parent / "data"
+CUSTOM_PATTERNS_PATH = DATA_DIR / "custom_patterns.json"
+
 PATTERNS: list[dict] = [
     {
         "id": "unlicensed_casino",
@@ -97,14 +104,61 @@ PATTERNS: list[dict] = [
     },
 ]
 
-PATTERN_BY_ID = {p["id"]: p for p in PATTERNS}
+
+def _clean_pattern(raw: dict) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    phrases = raw.get("phrases") or []
+    if isinstance(phrases, str):
+        phrases = [p.strip() for p in re.split(r"[,;\n]", phrases) if p.strip()]
+    phrases = [str(p).strip() for p in phrases if str(p).strip()]
+    name = str(raw.get("name") or "").strip()
+    if not name or not phrases:
+        return None
+    pid = str(raw.get("id") or "").strip() or re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+    return {
+        "id": pid[:80],
+        "name": name[:140],
+        "category": str(raw.get("category") or "Investment Fraud").strip(),
+        "channel": str(raw.get("channel") or "speech").strip(),
+        "severity": str(raw.get("severity") or "medium").strip(),
+        "description": str(raw.get("description") or "").strip(),
+        "phrases": phrases[:50],
+        "custom": bool(raw.get("custom", True)),
+    }
+
+
+def load_custom_patterns() -> list[dict]:
+    try:
+        if not CUSTOM_PATTERNS_PATH.exists():
+            return []
+        data = json.loads(CUSTOM_PATTERNS_PATH.read_text(encoding="utf-8"))
+        return [p for p in (_clean_pattern(x) for x in data) if p]
+    except Exception:
+        return []
+
+
+def save_custom_patterns(patterns: list[dict]) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    cleaned = [p for p in (_clean_pattern(x) for x in patterns) if p]
+    CUSTOM_PATTERNS_PATH.write_text(
+        json.dumps(cleaned, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def all_patterns() -> list[dict]:
+    return PATTERNS + load_custom_patterns()
+
+
+PATTERN_BY_ID = {p["id"]: p for p in all_patterns()}
 
 
 def match_indicators(text: str) -> list[dict]:
     """Return the patterns whose phrases appear in the text, with matched phrases."""
     lowered = text.lower()
     hits: list[dict] = []
-    for p in PATTERNS:
+    for p in all_patterns():
         matched = [ph for ph in p["phrases"] if ph in lowered]
         if matched:
             hits.append(

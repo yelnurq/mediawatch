@@ -17,6 +17,7 @@ from app.alerting import evaluate as evaluate_alerts
 from app.database import get_db
 from app.models import Account, ActivityEvent, Case, Source, Video
 from app.pipeline import analyze
+from app.risk_engine import CATEGORY_KEYWORDS, detect_category
 from app.providers import ner
 from app.security.auth import require_role
 
@@ -119,6 +120,94 @@ class PostBody(BaseModel):
     country: str = ""
 
 
+def _matched_manual_keywords(text: str, category: str) -> list[str]:
+    lowered = text.lower()
+    return [kw for kw in CATEGORY_KEYWORDS.get(category, []) if kw in lowered]
+
+
+def _normalize_text_only_result(result, transcript: str, views: int) -> None:
+    """Manual text input has no frames, OCR, subtitles or audio.
+
+    The base demo pipeline creates deterministic mock media evidence for seeded
+    videos. For manually pasted text that would be misleading, so keep only
+    evidence that actually came from text/NER/pattern matching.
+    """
+    category, _hits = detect_category(transcript)
+    matched = _matched_manual_keywords(transcript, category)
+    has_text_signal = bool(matched or result.entities or result.indicators)
+
+    result.timeline = []
+    result.ocr_evidence = []
+    result.detected_objects = []
+    result.audio_markers = []
+    result.subtitles = []
+
+    if not has_text_signal:
+        result.category = "No Fraud"
+        result.risk_score = 5.0
+        result.confidence = 88.0
+        result.severity = "low"
+        result.priority = "P4"
+        result.breakdown = {
+            "speech": 0.0,
+            "audio": 0.0,
+            "ocr": 0.0,
+            "visual": 0.0,
+            "metadata": 5.0 if views else 0.0,
+            "network": 0.0,
+        }
+        result.risk_factors = []
+        result.recommendations = [
+            "Признаков финансового мошенничества не обнаружено. Кейс можно закрыть после быстрой ручной проверки."
+        ]
+        result.summary = (
+            "В ручном текстовом вводе не обнаружены риск-фразы, контактные сущности, кошельки, ссылки или другие "
+            "индикаторы финансового мошенничества. Визуальный анализ, OCR и аудиоанализ не выполнялись, потому что "
+            "медиафайл не был передан."
+        )
+        result.verdict = (
+            "ВЕРДИКТ: НИЗКИЙ РИСК — признаков финансового мошенничества в предоставленном тексте не обнаружено."
+        )
+        result.indicators = []
+        return
+
+    result.category = category
+    speech = min(100.0, 28.0 + len(matched) * 16.0 + len(result.indicators) * 8.0 + len(result.entities) * 4.0)
+    metadata = min(25.0, 5.0 + (views / 100_000.0) * 10.0) if views else 0.0
+    score = min(100.0, speech * 0.72 + metadata * 0.12 + min(len(result.entities), 5) * 3.0)
+    result.risk_score = round(score, 1)
+    result.confidence = round(min(95.0, 45.0 + len(matched) * 8.0 + len(result.indicators) * 6.0 + len(result.entities) * 4.0), 1)
+    result.severity = "high" if score >= 70 else "medium" if score >= 45 else "low"
+    result.priority = "P2" if score >= 70 else "P3" if score >= 45 else "P4"
+    result.breakdown = {
+        "speech": round(speech, 1),
+        "audio": 0.0,
+        "ocr": 0.0,
+        "visual": 0.0,
+        "metadata": round(metadata, 1),
+        "network": 0.0,
+    }
+    evidence = ", ".join(matched[:4]) if matched else "текстовые индикаторы"
+    entities = [e.get("value") for e in result.entities if e.get("value")]
+    entity_text = ", ".join(entities[:5]) if entities else "прямые контактные сущности не обнаружены"
+    result.risk_factors = [
+        {"channel": "speech", "weight": "medium", "detail": f"В тексте обнаружены признаки риска: {evidence}."}
+    ]
+    result.summary = (
+        f"Ручной текстовый ввод содержит признаки категории «{category}» на основе текста: {evidence}. "
+        "Визуальный анализ, OCR и аудиоанализ не выполнялись, потому что медиафайл не был передан. "
+        f"Извлеченные разведданные: {entity_text}. При оценочном охвате {views:,} просмотров контент имеет "
+        f"{result.severity} риск."
+    )
+    result.verdict = (
+        f"ВЕРДИКТ: {result.severity.upper()} РИСК — оценка основана только на предоставленном тексте и извлеченных сущностях."
+    )
+    result.recommendations = [
+        "Проверить текст и извлеченные сущности вручную.",
+        "При наличии оригинального видео загрузить медиафайл или использовать анализ по ссылке для OCR/визуальной проверки.",
+    ]
+
+
 @router.post("/manual/post")
 def create_post(
     body: PostBody,
@@ -190,6 +279,7 @@ def create_post(
         "duration_seconds": video.duration_seconds, "views": video.views,
         "author": account.username,
     })
+    _normalize_text_only_result(result, video.transcript, video.views)
 
     # Честная оценка через OpenAI (как для медиа): корректная категория/риск и
     # вариант «без признаков мошенничества» для безвредного текста.
@@ -232,6 +322,7 @@ def create_post(
     # Текстовый пост без медиа — не выдумываем покадровый таймлайн/OCR/аудио/субтитры.
     result.timeline = []
     result.ocr_evidence = []
+    result.detected_objects = []
     result.audio_markers = []
     result.subtitles = []
 
